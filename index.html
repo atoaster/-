@@ -1274,17 +1274,27 @@ void main(){
 let gl = null, ready = false, lite = false, pr, kpc, loc;
 let timed = 0, best = Infinity, cost = 0; // frames timed so far, the fastest of them, and from that the milliseconds one pixel of peach takes this GPU
 // The fine detail that zooming in brings out goes into a program of its own (glass). So the normal view's is no bigger, and no slower to build, than
-// it was; and a GPU that will not build the second still has the first to zoom with. Where the browser can build a program on the side, the glass is
-// begun as soon as the first has been drawn and timed; where it cannot, building holds the page up, so that waits until the peach is first zoomed in on.
-// glassy: 0 not begun, 1 being built, 2 built, -1 it would not build. locs: where each program keeps its uniforms (the first's, then the glass's).
-let glass, glassy = 0; const locs = [];
+// it was; and a GPU that will not build the second still has the first to zoom with.
+// The glass makes a visitor wait twice: while it is built, and again for whatever its driver has left until a program is first drawn with, which can be
+// as long. Neither wait may fall on the zoom that first calls for it: that is the moment it would be felt as the page hanging. So until the glass is
+// ready the peach is zoomed in on with the first program (only as far as that can follow: see zmax; and with a word beside the magnification, to say
+// there is more to come), and the glass is built, and first drawn with, only while nothing is moving:
+// - where the browser can build a program on the side, it is begun as soon as the first has been drawn and timed;
+// - where it cannot, building holds the page up, so it is done ahead of need only where the first program showed that to be quick (dear);
+// - likewise its first drawing, of a single pixel: ahead of need, at a moment when nothing is going on (quiet), where that will be quick;
+// - and otherwise both wait until the peach has been zoomed in on and the picture has come to rest (calm), when it is about to be drawn finely anyway.
+// glassy: 0 not begun, 1 being built, 2 built, 3 drawn with, and so in use, -1 it would not build. locs: where each program keeps its uniforms (the
+// first's, then the glass's). began: when the first program was begun. stuck: how long building it held the page up (not at all, where that is done on
+// the side). born: when the peach was first drawn. first: how long that first frame took. dear: the milliseconds the first program cost the visitor in
+// waiting, all told: its first frame over its fastest, and stuck. The glass is about twice the size, so will cost about twice that.
+let glass, glassy = 0, began = 0, stuck = 0, born = 0, first = -1, dear = Infinity; const locs = [];
 function make(def) {
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }, p = gl.createProgram();
   gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 v;void main(){gl_Position=vec4(v,0.,1.);}'));
   gl.attachShader(p, sh(gl.FRAGMENT_SHADER, def + FS));
   gl.bindAttribLocation(p, 0, 'v'); gl.linkProgram(p); return p;
 }
-const build = () => pr = make(lite ? '#define LITE\n' : '');
+const build = () => { began = performance.now(); pr = make(lite ? '#define LITE\n' : ''); };
 const where = p => Object.fromEntries(['V', 'C', 'B', 'U', 'Z', 'S', 'NB', 'ST', 'GONE', 'DEEP', 'ID', 'T0', 'S0', 'RC', 'P0', 'N0', 'G0', 'RD', 'CI', 'CF', 'PH', 'HI', 'HF', 'ID2', 'OP', 'D1', 'N1', 'G1', 'CI2', 'CF2', 'PH2', 'TA', 'KA', 'TB', 'KB', 'INW', 'TM', 'TJ', 'QS'].map(n => [n, gl.getUniformLocation(p, n)]));
 function noPeach() { // landscape + text still work
   gl = null; peach.hidden = seat.hidden = grip.hidden = spot.hidden = true; trivia.textContent = triviaText;
@@ -1293,7 +1303,7 @@ function noPeach() { // landscape + text still work
 function linked() { // asked every frame until the peach can be drawn
   if (kpc && !gl.getProgramParameter(pr, kpc.COMPLETION_STATUS_KHR)) return false;
   if (gl.getProgramParameter(pr, gl.LINK_STATUS)) {
-    gl.useProgram(pr); loc = locs[0] = where(pr);
+    gl.useProgram(pr); loc = locs[0] = where(pr); if (!kpc) stuck = performance.now() - began;
     peach.style.opacity = ''; return ready = true;
   }
   console.error(gl.getProgramInfoLog(pr), ...(gl.getAttachedShaders(pr) || []).map(s => gl.getShaderInfoLog(s)));
@@ -1523,7 +1533,7 @@ const pixel = new Uint8Array(4);
 // screen is some ten cells of the skin across (zdeep); further in, the script finds the middle of the screen for it (aim, deep), and the view goes on
 // to where a pixel is about a seventeen-millionth of the peach's radius: two nanometres or so on a real peach, where the two leaflets of a membrane part.
 let zoom = 1, cx = 0, cy = 0, zto = 1, zx = 0, zy = 0, deep = false;
-const zmax = () => lite ? 6 : glassy < 0 ? 40 : 3.45e7 / clamp(seat.clientWidth, 100, 420); // (without the fine detail there is nothing further in to see)
+const zmax = () => lite ? 6 : glassy < 0 ? 40 : Math.min(3.45e7 / clamp(seat.clientWidth, 100, 420), glassy < 3 ? zdeep() : Infinity); // (without the fine detail there is nothing further in to see; and until it is in use, no further than the first program can follow)
 const zdeep = () => 197 * Math.max(W, H) / (seat.getBoundingClientRect().width || 1);
 const bound = () => { const m = 1 - 1 / zoom; cx = clamp(cx, -.8 * m, .8 * m); cy = clamp(cy, -.87 * m, .95 * m); }; // the picture's own edges: fruit, stem and leaf
 const uvAt = (x, y) => { const r = seat.getBoundingClientRect(), k = 2 / (r.width * zoom); return [cx + (x - r.left - r.width / 2) * k, cy + (r.top + r.height / 2 - y) * k]; }; // the point of the normal picture that shows at a point of the screen
@@ -1542,7 +1552,7 @@ function paint() { const v = look(); gl.viewport(0, 0, v.w, v.h); gl.uniform3f(l
 // turn a scene that scrolling gives it; vel is what a flick left it with; idle is its own slow turn, which waits (ramp) while it is handled and for a few
 // seconds after, and for as long as it is zoomed in on. pts: the fingers, or the mouse, that are down on it, and where each was last. held: the one that
 // is turning it, plus one. dragged: that hold has moved it, so was no tap. span, midX, midY: two fingers, how far apart they were and the point between them.
-let yaw = 0, tilt = 0, idle = 0, ramp = +!still, vel = 0, held = 0, dragged = false, grab = null, drawn = 0, moved = 0, lastT = 0, touched = -1e9, then = 0, span = 1, midX = 0, midY = 0;
+let yaw = 0, tilt = 0, idle = 0, ramp = +!still, vel = 0, held = 0, dragged = false, grab = null, drawn = 0, moved = 0, lastT = 0, touched = -1e9, scrolled = -1e9, then = 0, span = 1, midX = 0, midY = 0;
 const pts = new Map();
 // Zoomed in on, the peach fills the screen, and a frame of it can cost a GPU many times what the normal view does. So while the picture is changing it is
 // drawn with as few pixels as it takes to keep it moving; once it has stopped changing (calm) it is drawn once more with all the pixels a moment's work
@@ -1591,15 +1601,19 @@ function frame(ms) {
     if (view != seen) { seen = view; stirred = ms; }
     const calm = big && !feast && ms - stirred > 200, turn = big != stage.classList.contains('zoomed');
     if (turn) { stage.classList.toggle('zoomed', big); out.hidden = !big; } // into its seat, or out of it to fill the screen
-    live = big && glassy == 2 && !still && 98000 / ((sr.width || 1) * zoom) < 1.6 && (!deep || !aimed || quick(aimed)); // (a pixel of the page is then less than a micron and a bit)
-    if (big || turn) { fine = calm; fit(); const x = (zoom < 10 ? zoom.toFixed(1) : Math.round(zoom).toLocaleString('en')) + '×'; if (mag.textContent != x) mag.textContent = x; }
-    if (!glassy && !lite && (big || kpc && timed >= 3)) { glass = make('#define FINE\n'); glassy = 1; } // the fine detail: begun here, and asked after every frame until it is built
-    else if (glassy == 1 && (!kpc || gl.getProgramParameter(glass, kpc.COMPLETION_STATUS_KHR))) {
+    live = big && glassy == 3 && !still && 98000 / ((sr.width || 1) * zoom) < 1.6 && (!deep || !aimed || quick(aimed)); // (a pixel of the page is then less than a micron and a bit)
+    if (big || turn) { fine = calm; fit(); const x = (zoom < 10 ? zoom.toFixed(1) : Math.round(zoom).toLocaleString('en')) + '×' + (lite || glassy < 0 || glassy > 2 ? '' : ' · focusing…'); if (mag.textContent != x) mag.textContent = x; }
+    // The fine detail (see glass, above). quiet: nothing is going on that a hold-up would show in: the peach is not zoomed in on, held or turning, and
+    // the page has not just been scrolled. ahead: and the hold-up should be a short one, so the glass is got ready now, before it is called for.
+    const quiet = !big && zto == 1 && !pts.size && !vel && !feast && ms - Math.max(touched, scrolled) > 500, ahead = quiet && dear < 600;
+    if (!glassy && !lite && (calm || (kpc ? timed >= 3 : ahead))) { glass = make('#define FINE\n'); glassy = 1; } // begun; where it is built on the side, it is asked after every frame until it is done
+    if (glassy == 1 && (!kpc || gl.getProgramParameter(glass, kpc.COMPLETION_STATUS_KHR))) { // (where it is not, this is where the page waits for it)
       if (gl.getProgramParameter(glass, gl.LINK_STATUS)) { locs[1] = where(glass); glassy = 2; sharp = false; } // (a picture at rest is drawn again, with it)
       else { console.warn(gl.getProgramInfoLog(glass)); glassy = -1; zto = Math.min(zto, zmax()); }
     }
+    if (glassy == 2 && ahead) { gl.useProgram(glass); gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.useProgram(pr); glassy = 3; } // one pixel, which the frame about to be drawn covers: the driver does its part now
     if (!(calm && sharp) || live && ms - painted > 29) {
-      const lens = +(big && glassy == 2), [sx, sy, kx, ky] = [Math.sin(A[0]), Math.sin(A[1]), Math.cos(A[0]), Math.cos(A[1])], Cm = [kx, 0, -sx, -sx * sy, ky, -kx * sy, sx * ky, sy, kx * ky];
+      const lens = +(big && (glassy == 3 || glassy == 2 && calm)), [sx, sy, kx, ky] = [Math.sin(A[0]), Math.sin(A[1]), Math.cos(A[0]), Math.cos(A[1])], Cm = [kx, 0, -sx, -sx * sy, ky, -kx * sy, sx * ky, sy, kx * ky];
       if (loc != locs[lens]) { gl.useProgram(lens ? glass : pr); loc = locs[lens]; } // zoomed in on, it is drawn with the fine detail, once there is any
       gl.uniformMatrix3fv(loc.C, false, Cm); // tipped, then turned: worked out here, where the arithmetic is finer than a GPU's
       gl.uniform4fv(loc.B, bitesArr); gl.uniform4fv(loc.U, jawArr); gl.uniform4fv(loc.Z, Z); gl.uniform3fv(loc.S, S);
@@ -1618,13 +1632,13 @@ function frame(ms) {
       if (stood && !st && !gone && !still && peach.animate) drop(); // a bite has just taken the stem's footing; with reduced motion it simply goes
       stood = st; gl.uniform1f(loc.ST, st);
       if (live && calm && sharp && ms - painted < 250) { lag += (ms - painted - lag) * .1; if (lag > 50 && slow > .4 && ms - slowed > 1500) { slow *= .8; slowed = ms; lag = 33; } } // (not keeping up)
-      const t0 = performance.now();
-      paint(); painted = ms; sharp = calm; veiled = big && !gone && !feast && covers();
+      const t0 = performance.now(), fresh = !born; if (fresh) born = ms || 1;
+      paint(); painted = ms; sharp = calm; veiled = big && !gone && !feast && covers(); if (lens) glassy = 3;
       if (timed < 3 && !feast && !big) { // three frames are timed, and the fastest counts (the very first also pays for driver warm-up)
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); const t1 = performance.now(); // this one waits for the GPU to finish the frame
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);                              // this one for nothing, so it shows what the asking costs
-        best = Math.min(best, Math.max(0, 2 * t1 - t0 - performance.now()));
-        if (++timed == 3) { cost = best / (peach.width * peach.height); if (fit()) paint(); } // resizing a canvas clears it
+        const took = Math.max(0, 2 * t1 - t0 - performance.now()); if (fresh) first = took; best = Math.min(best, took);
+        if (++timed == 3) { cost = best / (peach.width * peach.height); if (first >= 0 && dear == Infinity) dear = first - best + stuck; if (fit()) paint(); } // resizing a canvas clears it. (dear is reckoned once, and only from a first frame that was timed)
       }
     }
   }
@@ -1670,7 +1684,7 @@ function resize() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   level(); zto = Math.min(zto, zmax()); fit(); onScroll(); // (a smaller seat may be zoomed in on less far)
 }
-addEventListener('scroll', onScroll, { passive: true });
+addEventListener('scroll', () => { scrolled = performance.now(); onScroll(); }, { passive: true });
 addEventListener('resize', resize);
 addEventListener('pointermove', e => { if (e.pointerType == 'mouse') { px = e.clientX / W * 2 - 1; py = e.clientY / H * 2 - 1; } }); // mouse only: phones get scroll and touch, and are never asked for motion access
 // Taking hold of the peach: a finger or the mouse put down on it turns it left and right, so that the spot under the finger stays under the finger, and
