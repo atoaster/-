@@ -677,7 +677,8 @@ uniform vec3 V;uniform mat3 C;uniform vec4 B[MAXB-1+FEAST],U[MAXB-1+FEAST],Z[3];
 // shader works outwards from that point: DEEP is 1 then. P0: the point of the peach that shows at the pixel RC, T0 along the ray RD (S0: that ray's
 // length before it was made a unit). N0: the way the surface faces there, G0: the same as nor() would have it. ID: what it is. Of the lattice of its
 // cells at P0, CI is the whole part and CF the rest, and PH where that puts the bend the lattice is given; HI and HF: the same for the layers of hairs.
-uniform float DEEP,ID,T0,S0,ID2,OP,INW;uniform vec2 RC;uniform vec3 P0,N0,G0,RD,CI,CF,PH,HI[5],HF[5],D1,N1,G1,CI2,CF2,PH2,TA,KA,TB,KB;vec3 LI,LF,LP;float INS=0.,EMX=0.,CID=0.; // INS: how much of what is drawn is the inside of the cells; EMX: how much of that is the electron microscope's picture; CID: the cell's own number
+// TM, TJ: the time, in seconds, for what is alive in the cells: the film's and the wall's (see inside()). QS: how many of the canvas's pixels go to one of the page's.
+uniform float DEEP,ID,T0,S0,ID2,OP,INW,TM,TJ,QS;uniform vec2 RC;uniform vec3 P0,N0,G0,RD,CI,CF,PH,HI[5],HF[5],D1,N1,G1,CI2,CF2,PH2,TA,KA,TB,KB;vec3 LI,LF,LP;float INS=0.,EMX=0.,CID=0.; // INS: how much of what is drawn is the inside of the cells; EMX: how much of that is the electron microscope's picture; CID: the cell's own number
 vec3 DP; // how far along the surface from P0 this pixel looks
 #endif
 #define TH .022 // how thick the skin is
@@ -899,17 +900,22 @@ float into(float A){return 1.-smoothstep(1.,3.5,A);} // how far the view has gon
 float line(float d,float w,float a){return clamp((.5*(w+a)-abs(d))/a,0.,min(1.,w/a));} // a stripe w wide about d=0: how much of a pixel a wide it covers
 float edge(float d,float a){return clamp(d/a+.5,0.,1.);}                               // and the same for everything on the side where d>0
 float mem(float d,float A){return mix(line(d,.011,A),line(abs(d)-.0028,.0024,A),1.-smoothstep(.0012,.0035,A));} // a membrane at d=0: a dark line, and from close to, the two leaflets it is made of
-float BSQ=0.;
+float osc(float x){x=fract(x)-.5;return x*(8.-16.*abs(x));} // to and fro once for every 1 of x, between -1 and 1: all but a sine, at a fraction of the price
+float BSQ=0.,BJ=0.;
 // Beads: one to a cell of a lattice laid on the plane in focus, in a fraction n of the cells, each of its own size and anywhere in its cell. soft: how far
 // out of focus, against its size. Returns how much of the pixel one covers; nb: where across it this is (1 at its outline), and how far inside its
-// outline, in the lattice's cells.
+// outline, in the lattice's cells. BJ: how far each jiggles about its place, as small things in water do (in the lattice's cells; not at all, unless it
+// is set). Where n changes, they come and go by degrees.
 float beads(vec2 p,float sd,float n,float soft,out vec3 nb){
   vec2 i=floor(p),f=p-i;vec3 r=h3(vec3(i,sd)),k=h3(vec3(i,sd+7.));
-  float rd=.1+.12*k.y;vec2 v=(f-.22-.56*r.xy)/rd;
+  float rd=.1+.12*k.y;vec2 v=f-.22-BJ-(.56-2.*BJ)*r.xy;
+  if(BJ>0.)v-=.6*BJ*vec2(osc(TJ*(.8+k.z)+r.z*7.)+.6*osc(TJ*(1.7+1.4*r.z)+k.y*7.),osc(TJ*(.65+1.1*r.z)+k.x*7.)+.6*osc(TJ*(2.1+1.3*k.z)+r.x*7.));
+  v/=rd;
   if(BSQ>0.){float an=6.283*r.z;vec2 cs=vec2(cos(an),sin(an));v=vec2(dot(v,cs),(v.y*cs.x-v.x*cs.y)*(1.+BSQ*k.z));} // (BSQ: not round, but longer one way than the other, each its own way)
   float l=dot(v,v);nb=vec3(v,(1.-sqrt(l))*rd);
-  return step(k.x,n)*(1.-smoothstep(1.-soft,1.+soft,sqrt(l)));
+  return smoothstep(0.,.08,n-k.x)*(1.-smoothstep(1.-soft,1.+soft,sqrt(l)));
 }
+vec2 tn(vec2 v,vec2 c){return vec2(c.x*v.x+c.y*v.y,c.x*v.y-c.y*v.x);} // v, as something turned through the angle whose cosine and sine are c has it
 // kind: 0 skin, 2 leaf, 3 flesh. q: where in the cell, from its middle, in cells; um: how many microns the cell is across; dw: how far to the nearest wall
 // (as it is drawn, rounded where three cells meet and less than nothing in the gap they leave; and as it is) and ul the way to it; w2: the nearest wall
 // but one; r: numbers of the cell's own; A: a pixel, in microns; base: the cell's colour as it shows from outside; lm: the lamp; under: how far to the
@@ -924,20 +930,27 @@ float beads(vec2 p,float sd,float n,float soft,out vec3 nb){
 // the plane in focus was, seventy nanometres thick and stained with heavy metals. It has no colour of its own and no depth: what the slice passes
 // through shows as it is inside, darker the more stain it took up, membranes most of all; what the slice misses is not there. (The pigments' colours
 // are laid back over it faintly, as when the two instruments' pictures of one cell are put together.)
+// And the cell is alive, and is shown so, at the pace it lives at (TM: the time, in seconds). Its cytoplasm streams and carries the bodies with it, a
+// micron or so a second: the plastids round and round the cell, the small ones in streams, one to a depth and each its own way, by fits and starts. Each jiggles, turns and bobs up
+// and down through the plane in focus as it goes; a mitochondrion flexes like a worm. The reticulum creeps, ribosomes shiver, the nucleus sways where it
+// hangs, and little bags are carried along the microtubules, some one way and some the other. (An electron microscope's slice is dead, and no one has
+// seen it move: there this is what it would show if it could be cut from a cell and the cell not know. And there the film is slowed, the more the
+// further in, or everything would be across the screen and gone: TM runs slow. The shiver of the smallest things keeps the wall's time, TJ.)
 vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float kind,vec3 base,vec3 lm,float under){
-  float win=into(A);if(win<=0.)return vec4(0.);
+  float As=A*QS,win=into(As);if(win<=0.)return vec4(0.); // (As: a pixel, were the picture drawn with one to each pixel of the page. What kind of picture it is goes by that, and not by how many pixels there happen to be to draw it with)
   bool leafy=kind>1.5&&kind<2.5,fleshy=kind>2.5;
   float sn=sqrt(max(1.-dot(ul,nl)*dot(ul,nl),.0025)),d=dw.x*um/sn,dr=dw.y*um/sn,s2=sqrt(max(1.-dot(w2.xyz,nl)*dot(w2.xyz,nl),.0025)),d2=w2.w*um/s2,zf=2.2,wh=fleshy?.16:leafy?.25:.4; // d: how far it is, along the surface, to the cell's side wall (dr: unrounded; d2: to the next wall). zf: how deep the plane in focus lies. wh: half the wall's thickness
   vec3 uw=(ul-nl*dot(ul,nl))/sn,Q=q*um,X=Q-nl*(dot(Q,nl)+zf),t1=cross(nl,uw),ta=normalize(cross(nl,vec3(.37,.59,.71))),tb=cross(nl,ta); // X: the point in focus, from the cell's middle as it lies in plan
   vec2 U=vec2(dot(X,ta),dot(X,tb)),u1=vec2(dot(uw,ta),dot(uw,tb)),u2=vec2(dot(w2.xyz,ta),dot(w2.xyz,tb))/s2,sh=normalize(vec2(dot(lm,ta),dot(lm,tb))+1e-4); // the same on the plane in focus; the ways to the two walls there; and the side the relief is lit from
-  vec3 w3=vn3(X*.25+r*17.)-.5,w4=vn3(X*1.3+r*5.)-.5,k9=vn3(X*9.+r*3.)-.5,nb,ab=vec3(0.),tn=vec3(0.);                                // slow and quicker wanderings. ab: how much of each colour has been taken out of the light so far
-  float fine=1.-smoothstep(.015,.05,A),finer=1.-smoothstep(.004,.012,A),em=1.-smoothstep(.035,.11,A),lo=1.-smoothstep(1.2,2.6,A),rel=0.,bdn=0.,sol=0.; // lo: whether the bodies of the cell can be told apart yet (at the lowest powers they cannot)          // rel: the relief so far. bdn, sol, tn: of the slice, the stain in the bodies it passes through, how much of this pixel they take up, and their colours
+  vec3 w3=vn3(X*.25+r*17.+nl*(TM*.012))-.5,w4=vn3(X*1.3+r*5.+nl*(TM*.07))-.5,k9=vn3(X*9.+r*3.+nl*(TM*.15))-.5,nb,ab=vec3(0.),tt=vec3(0.); // slow and quicker wanderings (which themselves wander, the finer the quicker). ab: how much of each colour has been taken out of the light so far
+  float fine=1.-smoothstep(.015,.05,A),finer=1.-smoothstep(.004,.012,A),em=1.-smoothstep(.035,.11,As),lo=1.-smoothstep(1.2,2.6,As),rel=0.,bdn=0.,sol=0.; // lo: whether the bodies of the cell can be told apart yet (at the lowest powers they cannot)          // rel: the relief so far. bdn, sol, tt: of the slice, the stain in the bodies it passes through, how much of this pixel they take up, and their colours
   EMX=em;float Am=A*(1.+2.5*smoothstep(-.12,.3,w4.y+.7*k9.z)); // (in the slice a membrane is sharp where it stands upright and soft where it lies aslant: Am is the pixel it is drawn with)
   // the cytoplasm: where the plane in focus lies in it (in the flesh it is a film with strands through it), it shows as a grain
   float tc=(fleshy?.9+1.4*w3.x+4.*(1.-smoothstep(.015,.055,abs(w3.y))):(leafy?5.:3.6)*(1.+1.1*w3.x+.2*w4.x))+1.2*(1.-smoothstep(0.,2.5,d)),inC=smoothstep(-.7,.7,tc-zf),cy=(tc-zf)*.67; // cy: how far inside it, more or less
   rel+=(.05*k9.x*(1.-smoothstep(.03,.2,A))+.03*w4.y)*inC;
   // the nucleus: a ball that the plane in focus passes through, above its middle
-  vec2 pn=vec2(dot(r-.5,ta),dot(r-.5,tb))*.3*um,vn2=U-pn;float Rn=fleshy?4.2:leafy?2.8:3.3,cn=0.;bool nuc=min(dr-dot(pn-U,u1),d2-dot(pn-U,u2))>Rn+wh;
+  vec2 pn=vec2(dot(r-.5,ta),dot(r-.5,tb))*.3*um;float Rn=fleshy?4.2:leafy?2.8:3.3,cn=0.;bool nuc=min(dr-dot(pn-U,u1),d2-dot(pn-U,u2))>Rn+wh+.45;
+  pn+=.4*vec2(osc(TM*.014+r.x*7.),osc(TM*.017+r.y*7.));vec2 vn2=U-pn; // (it sways a little where it hangs)
   if(nuc){ // (clear of the side walls, or this cell has none to show)
     float rn=length(vn2),rho=rn/Rn,zs=sqrt(max(1.-rho*rho,0.)),b=.75*A+.5*Rn*abs(zs-.6),nu=length(vn2-(r.zx-.5)*Rn*.7)/(.3*Rn);cn=1.-smoothstep(-b,b,rn-Rn); // (in focus where the plane meets its surface, and out of it above and below)
     vec3 k1=vn3(vec3(vn2/Rn,zs)*3.3+r*7.);
@@ -949,7 +962,7 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
     if(em>0.){ // sliced: chromatin in clumps, densest against the envelope; the nucleolus; the envelope's two membranes, with pores through them
       float e=.8*Rn-rn,ec=smoothstep(-.75*A-.01,.75*A+.01,e),di=.26+.1*k9.x+.36*smoothstep(.5,.72,.6*k1.x+.4*(k9.y+.5)+.32*(1.-smoothstep(0.,.5,e)));cy=max(cy,e+.6);
       di=mix(di,.85+.25*k9.z,1.-smoothstep(.85,1.05,nu))+1.1*max(mem(e,Am),mem(e-.035,Am))*step(sin(atan(vn2.y,vn2.x)*26.+r.x*6.),.8);
-      bdn=di*ec;sol=ec;tn=vec3(ec);
+      bdn=di*ec;sol=ec;tt=vec3(ec);
     }
   }
   vec3 G=X*5.5+7.*w3+2.5*w4+1.2*k9,sG=sin(G),cG=cos(G),dF=cG*cG.yzx-sG.zxy*sG;vec2 pd=vec2(dot(dF,ta),dot(dF,tb));                 // the endoplasmic reticulum: a sheet folded all through the cytoplasm (more of it in some places than others); dist: how far to it
@@ -958,15 +971,22 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
     float fl=float(L),zl=L==0?-1.4:L==1?-.05:L==2?.12:L==3?1.1:L==4?2.6:5.5;bool big=L==1||L>3||leafy&&L==0;                        // how far under the plane in focus the sheet lies; whether its bodies are plastids or the small ones
     if(lo<=0.)break;if(!big&&A>.25||em>=1.&&L>2)continue;                                                                           // (too small to show yet; or too far from the slice to be in it)
     float g=big?(leafy?4.2:fleshy?6.5:5.6):fleshy?3.2:2.2,few=big?(leafy?.05:fleshy?.5:.3):fleshy?.5:.2;                            // how far apart the sheet's lattice puts them, and how many of its places are empty
-    vec2 p=U/g+r.xy*31.+fl*vec2(7.3,3.1),ip=floor(p-.5),fp=p-ip;
+    // the sheet's own motion: round the cell, if its bodies are plastids (those the plane in focus passes through all at one pace, so that in the slice none
+    // slides over another); if they are the small ones, on its way across it, faster and slower by turns
+    float hs=fract((big&&L<2?0.:fl*.618)+r.y*3.),th=big?TM*(r.x<.5?-1.:1.)*(.06+.055*hs)*35./um:0.,wv=.05+.04*hs,sd=big?0.:(L==0?2.6:L==2?1.1:1.8)*(TM+osc(wv*TM+hs*7.)/(6.283*wv));
+    vec2 cr=vec2(cos(th),sin(th)),Ul=tn(U,cr)-normalize(fract(vec2(r.z*5.+fl*.382,r.z*9.+fl*.618))-.5+1e-3)*sd,u1l=tn(u1,cr),u2l=tn(u2,cr),shl=tn(sh,cr),vnl=tn(vn2,cr); // (the point, the ways to the walls, the lamp and the nucleus, as the sheet has them)
+    vec2 p=Ul/g+r.xy*31.+fl*vec2(7.3,3.1),ip=floor(p-.5),fp=p-ip;
     for(int j=0;j<4;j++){
       vec2 o=vec2(mod(float(j),2.),floor(float(j)*.5)),ic=ip+o;vec3 h=h3(vec3(ic,fl+r.z*91.)),h2=fract(h.zxy*17.3+h.yzx*5.1+.37);
-      vec2 c=(o+.2+.6*h.xy-fp)*g; // its middle, from here
       vec3 dm=big?(leafy?(h2.x<.45?vec3(1.15,.95,2.1):vec3(0.,2.1,.95)):vec3(.3*h2.x,1.05,.9))*(.75+.5*h2.y):h.z<.5?vec3(.25+.9*h2.x,.27,.27):h.z<.68?vec3(.3,.2,.45):h.z<.85?vec3(0.,.4,.4):vec3(0.,.15+.2*h2.x,.15+.2*h2.x); // half its length between its round ends, its radius in plan, half its depth: a plastid (in a leaf some stand on edge), or of the small ones a mitochondrion, a Golgi stack on its side, a peroxisome or a drop of oil
-      float clr=smoothstep(.15,.9,min(dr-dot(c,u1),d2-dot(c,u2))-dm.x-dm.y);                                                        // (how clear of the side walls it lies: hard against one there is none)
-      if(clr<=0.||fract(h2.z*7.31)<few+.3*step(.1,few)*sin(ic.x*g*.7+r.y*9.)*sin(ic.y*g*.6+r.x*5.))continue;
-      float an=6.283*h2.z;vec2 cs=vec2(cos(an),sin(an)),sc=vec2(-cs.y,cs.x),P=vec2(dot(-c,cs),dot(-c,sc)),Lr=vec2(dot(sh,cs),dot(sh,sc));
-      float bd=(h2.y-.5)*1.4*dm.x/((dm.x+dm.y)*(dm.x+dm.y)),zb=zl+(h2.x-.5)*(big?1.5:.6),b=.75*A+.5*abs(zb),pk=min(1.,dm.y/b);     // bd: its bend. zb: how far from the plane in focus it lies, b: how far out of focus that puts it, pk: how faint
+      vec2 c=(o+.2+.6*h.xy-fp)*g;float zb=zl+(h2.x-.5)*(big?1.5:.6),far=dm.x+1.2*dm.y+.75*A+.5*abs(zb)+.8; // its middle, from here; how far from the plane in focus it lies; and how far off it can be and still show here, however it jiggles
+      if(dot(c,c)>far*far||fract(h2.z*7.31)<few+.3*step(.1,few)*osc(ic.x*g*.11+r.y)*osc(ic.y*g*.095+r.x))continue; // (too far; or there is none here)
+      float wa=TM*(.08+.16*h2.x)+h.x*8.,wb=TM*(.06+.1*h2.y)+h.y*8.; // (each has clocks of its own, to jiggle, turn, flex and bob by)
+      c+=(big?.12:.09)*vec2(osc(wa*2.3)+.5*osc(wa*5.1),osc(wb*2.9+.25)+.5*osc(wb*4.3+.25));zb+=(big?.25:.1)*osc(wb*.8);
+      float clr=smoothstep(.15,.9,min(dr-dot(c,u1l),d2-dot(c,u2l))-dm.x-dm.y);                                                      // (how clear of the side walls it lies: hard against one there is none)
+      if(clr<=0.)continue;
+      float an=6.283*h2.z+.4*osc(wb);vec2 cs=vec2(cos(an),sin(an)),sc=vec2(-cs.y,cs.x),P=vec2(dot(-c,cs),dot(-c,sc)),Lr=vec2(dot(shl,cs),dot(shl,sc));
+      float bd=((h2.y-.5)*.35+(big?.1:.28)*osc(wa*.9))*1.4*dm.x/((dm.x+dm.y)*(dm.x+dm.y)),b=.75*A+.5*abs(zb),pk=min(1.,dm.y/b);     // bd: its bend. zb: how far from the plane in focus it lies, b: how far out of focus that puts it, pk: how faint
       P.y-=bd*(P.x*P.x-.4*dm.x*dm.x);
       vec2 qd=vec2(max(abs(P.x)-dm.x,0.),P.y),sv=(P-vec2((h.x-.5)*dm.x,0.))/(dm.x>0.?vec2(.8,.3):vec2(.75,.45));float rr=length(qd)+dm.y*(.16*w4.x+.07*k9.x),sl=length(sv),cov=(1.-smoothstep(-b,b,rr-dm.y))*pk*clr*lo; // (sv: where in its grain of starch this is, if it has one)
       if(cov>0.&&em<1.){
@@ -983,9 +1003,10 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
         else if(h.z>.85){dn=.5;mu=vec3(0.,.02,.1);}                                                                                 // a drop of oil (the rest are peroxisomes)
         ab+=mu*th*(1.+tx);rel+=dn*dot(nx,Lr)*cov*(.3+.7*fo);
       }
-      if(em>0.&&abs(zb)<dm.z&&clr>.5&&!(nuc&&length(c+vn2)<.8*Rn+dm.x+dm.y+.2)){ // sliced (and two things cannot be in one place in a slice: none lies across the nucleus): e is how far inside its outline this is, where the slice passes through it; ae how soft that outline is, cut aslant
-        float zr=zb/dm.z,sq=sqrt(1.-zr*zr),e=dm.y*sq-rr,ae=Am+.05*abs(zr)/sq,ec=smoothstep(-.75*ae,.75*ae,e),env=mem(e,ae),inr=smoothstep(.04,.09,e),di;vec3 ti=vec3(1.);
-        cy=max(cy,e+.3);
+      float kp=smoothstep(.3,.7,clr)*(nuc?smoothstep(0.,.5,length(c+vnl)-.8*Rn-dm.x-dm.y-.2):1.); // (two things cannot be in one place in a slice: what comes up against a wall or the nucleus sinks out of it)
+      if(em>0.&&abs(zb)<dm.z&&kp>0.){ // sliced: e is how far inside its outline this is, where the slice passes through it; ae how soft that outline is, cut aslant
+        float zr=zb/dm.z,sq=sqrt(1.-zr*zr)*kp,e=dm.y*sq-rr,ae=Am+.05*abs(zr)/max(sq,.05),ec=smoothstep(-.75*ae,.75*ae,e),env=mem(e,ae),inr=smoothstep(.04,.09,e),di;vec3 ti=vec3(1.);
+        cy=max(cy,e+.3);if(!big)ec*=1.-sol; // (the streams carry the small bodies past the plastids and the nucleus: where they meet, the small one goes behind)
         if(big){env=max(env,mem(e-.022,ae)); // a plastid has two membranes round it
           if(leafy){di=.42+.1*k9.x;ti=vec3(.78,1.,.66);                                                                             // a chloroplast: its membranes run from end to end of it, single, and here and there pressed together in stacks, the grana
             if(dm.x>0.){float yl=P.y+.05*sin(P.x*5.+h.x*6.),gy=yl/.3+h.x*3.,gx=P.x/(.42+.3*fract(floor(gy)*.37+h.y))+fract(floor(gy)*.618+h.x)*5.;                                        // (on edge they are seen from the side;
@@ -1003,7 +1024,7 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
           ec*=step(abs(yy),.19)*step(abs(P.x),dm.x+.1)*line(zz,.04,A);di=1.1-line(zz,.02,A);env=0.;
         }else if(h.z<.85)di=mix(.42+.12*k9.z,.85,(1.-smoothstep(.2,.42,length(P)/dm.y+.5*k9.x))*step(h2.x,.5));                        // a peroxisome: one membrane round a grainy matrix, sometimes with a denser heart
         else{di=.3+.3*(1.-smoothstep(0.,.04,e));env=0.;}                                                                            // a drop of oil: no membrane, evenly grey
-        di+=1.1*env;bdn=bdn*(1.-ec)+di*ec;sol=sol*(1.-ec)+ec;tn=tn*(1.-ec)+ti*ec;
+        di+=1.1*env;bdn=bdn*(1.-ec)+di*ec;sol=sol*(1.-ec)+ec;tt=tt*(1.-ec)+ti*ec;
       }
     }
   }
@@ -1011,15 +1032,20 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
   vec3 cL=vec3(0.),cE=vec3(0.);float ew=.75*A+.03,inW=1.-smoothstep(wh-ew,wh+ew,d),gap=smoothstep(-ew,ew,-dw.x*um-.05),fs=1.-smoothstep(.003,.009,A);
   float fib=vn3(vec3(dot(X,t1)*1.2,d*11.,dot(X,nl))+r*7.).x,la=floor(d/.07+.5)*2.4+r.x*6.,fbr=fs*sin(dot(X,t1*cos(la)+uw*sin(la))*390.+3.*sin(dot(X,t1)*40.)); // the side wall's fibres, and from close to the fibrils they are made of, each layer's lying its own way
   vec2 pq=vec2(dot(X,t1),dot(X,nl))*1.6;vec3 ph=h3(vec3(floor(pq),r.y*53.));float pdm=(1.-smoothstep(.02,.05,length(fract(pq)-.3-.4*ph.xy)/1.6))*step(ph.z,.5)*fine; // plasmodesmata: threads of cytoplasm through it, from cell to cell
-  vec3 fd=normalize(cross(nl,sin(floor(X*.4+r*9.)*7.+r*40.)));float mt=(fract(dot(X,fd)*1.3+r.x+.1*w3.z)-.5)/1.3,mo=fine*step(.6,fract(floor(dot(X,fd)*1.3+r.x+.1*w3.z)*.618+r.y))*smoothstep(.2,.5,sin(dot(X,cross(nl,fd))*3.1+9.*w3.x)+k9.y); // (and seen in stretches) // microtubules: straight, 25 nm across
+  // microtubules: straight, 25 nm across, all much one way in a cell, and seen in stretches. Little bags are carried along them, each line's its own way
+  vec3 fd=normalize(cross(nl,r-.5+vec3(.011,.007,.013)));vec2 f2=vec2(dot(fd,ta),dot(fd,tb));float mm=dot(X,fd)*1.3+r.x+.35*w3.z,ml=floor(mm),mt=(mm-ml-.5)/1.3,ms=dot(X,cross(nl,fd));
+  float mo=fine*step(.6,fract(ml*.618+r.y))*smoothstep(.2,.5,sin(ms*3.1+9.*w3.x)+k9.y);
+  vec3 hl=h3(vec3(ml,r.y*31.,7.));float cs1=(ms-(hl.x<.5?-1.:1.)*(.5+.7*hl.y)*TM)/1.6+hl.z*9.,ci1=floor(cs1);vec3 hc=h3(vec3(ci1,ml,r.x*17.));
+  float rv=.035+.03*hc.z,cg=step(hc.x,.45)*mo;vec2 cv=vec2((cs1-ci1-.25-.5*hc.y)*1.6,mt-(hc.x<.225?-1.:1.)*(.0125+rv));float cd=length(cv)-rv; // cv: where this is from the middle of the nearest bag, along the line and across it; cd: how far outside the bag. cg: whether there is one
   float rbn=clamp(2.4*k9.y+.45,.1,.9)+.5*smoothstep(-.15,.1,w3.z)*er*(1.-smoothstep(.02,.07,abs(dist)));                            // ribosomes: free, in clusters, and thick on the rough stretches of the reticulum
   vec3 pig=base/max(max(base.r,base.g),max(base.b,.05));pig=mix(pig,pig*pig*vec3(1.,.9,1.15),leafy?0.:.75*r.y);                     // the vacuole's pigment (no two cells hold quite the same, or as much of it)
   if(em<1.){
     if(inC>0.&&A<.3){ // the fine things of the cytoplasm, which are in focus: the reticulum, in tubes and sheets; ribosomes; vesicles, little clear bags; the crowd of proteins; microtubules
       float tu=(1.-smoothstep(-bt,bt,abs(dist)-.032))*min(1.,.032/bt)*er*inC*(1.-smoothstep(.1,.3,A));rel+=.14*dot(pd/pl,sh)*clamp(dist/.032,-1.,1.)*tu;ab+=.04*tu;
-      float rb=beads(U*17.+r.xy*5.,.5,rbn,min(.9,60.*A),nb)*(1.-smoothstep(.01,.035,A))*inC;rel+=.2*dot(nb.xy,sh)*rb;ab+=.16*rb;
-      float vs=beads(U*2.6+r.yz*3.,2.5,.4,min(.9,9.*A),nb)*(1.-smoothstep(.03,.1,A))*inC;rel+=.16*dot(nb.xy,sh)*vs*smoothstep(.3,1.,length(nb.xy));
-      rel+=.12*clamp(mt/.0125,-1.,1.)*dot(vec2(dot(fd,ta),dot(fd,tb)),sh)*(1.-smoothstep(-bt,bt,abs(mt)-.0125))*mo*inC;
+      BJ=.06;float rb=beads(U*17.+r.xy*5.,.5,rbn,min(.9,60.*A),nb)*(1.-smoothstep(.01,.035,A))*inC;rel+=.2*dot(nb.xy,sh)*rb;ab+=.16*rb;
+      BJ=.05;float vs=beads(U*2.6+r.yz*3.,2.5,.4,min(.9,9.*A),nb)*(1.-smoothstep(.03,.1,A))*inC;BJ=0.;rel+=.16*dot(nb.xy,sh)*vs*smoothstep(.3,1.,length(nb.xy));
+      rel+=.12*clamp(mt/.0125,-1.,1.)*dot(f2,sh)*(1.-smoothstep(-bt,bt,abs(mt)-.0125))*mo*inC;
+      rel+=.16*dot(cv.x*vec2(-f2.y,f2.x)+cv.y*f2,sh)/max(length(cv),.01)*smoothstep(.3,1.,length(cv)/rv)*(1.-smoothstep(-bt,bt,cd))*cg*inC; // (the bags on the move along them)
     }
     // The light itself: the lamp's, less what the vacuole takes out of it. The vacuole is most of the cell and holds its colour; a nucleus in the way
     // leaves less of it in the light's path. Deeper cells, far out of focus, show as a mottle.
@@ -1031,17 +1057,18 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
     if(fleshy)cL=mix(cL,vec3(.11,.1,.09),gap*inW);                                                    // where three cells of the flesh meet they leave a gap between them, full of air: dark, as air among water is
   }
   if(em>0.){ // the slice's ground: the cytoplasm, dark with ribosomes, the reticulum's paired membranes running through it; and the vacuole, which is all but empty
-    float lu=line(dist,.04,A)*er,dc=mix(.2+.1*k9.x+.05*w4.z,.07,lu)+mem(abs(dist)-.02,Am)*er,vs=beads(U*2.6+r.yz*3.,2.5,.12,min(.9,9.*A),nb);
+    BJ=.05;float lu=line(dist,.04,A)*er,dc=mix(.2+.1*k9.x+.05*w4.z,.07,lu)+mem(abs(dist)-.02,Am)*er,vs=beads(U*2.6+r.yz*3.,2.5,.08,min(.9,9.*A),nb);
     dc=mix(dc,.08,vs)+mem(nb.z/2.6,Am)*step(0.,nb.z);                                                                                // vesicles: rings
-    BSQ=.8;float rb=beads(U*17.+r.xy*5.,.5,rbn,min(.9,60.*A),nb);BSQ=0.;
-    dc+=(.7+.6*k9.z)*rb*(1.-lu)+.2*beads(U*43.+r.xy*23.,2.5,.8,.3,nb)*finer+.6*line(abs(mt)-.0105,.006,A)*mo; // ribosomes: black dots; proteins, a grain; microtubules: two fine lines
+    dc=mix(dc,.08,(1.-smoothstep(-.75*A,.75*A,cd))*cg)+mem(cd,Am)*cg;                                                                // (and those being carried along the microtubules)
+    BSQ=.8;BJ=.06;float rb=beads(U*17.+r.xy*5.,.5,rbn,min(.9,60.*A),nb);BSQ=0.;BJ=.12;
+    dc+=(.7+.6*k9.z)*rb*(1.-lu)+.2*beads(U*43.+r.xy*23.,2.5,.8,.3,nb)*finer+.6*line(abs(mt)-.0105,.006,A)*mo;BJ=0.; // ribosomes: black dots; proteins, a grain; microtubules: two fine lines
     float dv=.03+.3*smoothstep(.18,.3,k9.z)*smoothstep(.05,.2,w4.z);                                                                // the vacuole: a few flecks of what came out of its juice;
     if(kind<.5)dv=mix(dv,1.2+.3*k9.x,beads(U*1.1+r.xy*7.,9.5,.45,.12,nb)*(1.-smoothstep(.3,1.6,-cy)));                              // in the skin, tannins, in black drops against its membrane
     float den=(mix(dv,dc,smoothstep(-.75*A-.004,.75*A+.004,cy))+.9*mem(cy,Am))*(1.-sol)+bdn;                                         // (that membrane, the tonoplast, a line between the two)
     den=mix(den,.2+.1*fib+.1*fbr+.25*exp(-d*d/(.002+A*A))+.6*pdm,1.-smoothstep(wh-.75*A-.004,wh+.75*A+.004,d));                     // the side wall: pale, fibrous, the middle lamella a darker line down the middle of it
     if(fleshy)den=mix(den,.02,gap);                                                                                                 // (and the gaps between the flesh's cells, empty)
     den=(den+.9*mem(d-wh,Am))*(1.+.35*w4.z+.2*w3.x);                                                                                 // against the wall's inner face, the cell's own membrane. (And no slice takes its stain evenly.)
-    cE=.9*exp(-1.3*den)*vec3(1.,.985,.95)*mix(vec3(1.),mix(vec3(1.),pig,.22*(1.-sol)*step(cy,0.))*(1.-sol)+tn,.4*smoothstep(.04,.3,den));
+    cE=.9*exp(-1.3*den)*vec3(1.,.985,.95)*mix(vec3(1.),mix(vec3(1.),pig,.22*(1.-sol)*step(cy,0.))*(1.-sol)+tt,.4*smoothstep(.04,.3,den));
   }
   return vec4(mix(cL,cE,em),win);
 }
@@ -1052,9 +1079,9 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
 // suberin, here and there one filled with tannin. Sliced for the electron microscope, the stone's wall is grey, layer on layer, its canals empty; the
 // cork's shows the leaves of suberin it is made of, and its boxes nothing at all. (The arguments are inside()'s.)
 vec4 dead(vec3 q,vec3 nl,vec3 ul,float dw,vec3 r,float um,float A,float kind,vec3 base,vec3 lm,float under){
-  float win=into(A);if(win<=0.)return vec4(0.);
+  float As=A*QS,win=into(As);if(win<=0.)return vec4(0.);
   vec3 Q=q*um,w3=vn3(Q*.3+r*17.)-.5,w4=vn3(Q*1.6+r*5.)-.5,k9=vn3(Q*9.+r*3.)-.5,ta=normalize(cross(nl,vec3(.37,.59,.71))),tb=cross(nl,ta),s3=normalize(lm-nl*dot(lm,nl)+1e-4),c; // s3: the side the relief is lit from
-  float d=max(dw,0.)*um,rq=length(Q),ew=.75*A+.03,fine=1.-smoothstep(.015,.05,A),fs=1.-smoothstep(.005,.014,A),em=1.-smoothstep(.035,.11,A),rel=.04*w4.x,den;
+  float d=max(dw,0.)*um,rq=length(Q),ew=.75*A+.03,fine=1.-smoothstep(.015,.05,A),fs=1.-smoothstep(.005,.014,A),em=1.-smoothstep(.035,.11,As),rel=.04*w4.x,den;
   vec3 uw=normalize(ul-nl*dot(ul,nl)+1e-4);EMX=em;
   if(kind>3.5){
     float Rl=(.08+.11*r.x)*um*(1.+.4*w4.x),ro=clamp((rq-Rl)/max(rq-Rl+d,.01),0.,1.);                                               // Rl: the hollow's radius. ro: how far through the wall this is, from the hollow (0) to the cell's edge (1)
@@ -1093,7 +1120,7 @@ void fineness(vec3 p,vec3 n,float px,float id,float cov,float fz,vec3 lm,inout v
   else if(id<2.5){G=vec4(300.,6000.,.2,.25);F=vec3(650.);W=vec4(.04,.3,.5,.015);}              // leaf
   else if(id<3.5){G=vec4(1800.,9000.,.25,.2);F=vec3(260.);W=vec4(.03,.2,1.4,.045);}            // flesh: cells far bigger than the skin's, swollen with juice
   else{G=vec4(360.,6000.,.35,.25);F=vec3(700.);W=vec4(.055,.42,.5,.004);}                        // stone: small cells, thick in the wall
-  float m2=0.,fm=max(F.x,F.y),wc=fade(fm,px),um=id<.5?35.:id<1.5?67.:id<2.5?54.:id<3.5?135.:50.,win=into(px*fm*um); // um: how many microns across a cell is. win: how far the view has gone in past the cells' surface
+  float m2=0.,fm=max(F.x,F.y),wc=fade(fm,px),um=id<.5?35.:id<1.5?67.:id<2.5?54.:id<3.5?135.:50.,win=into(px*QS*fm*um); // um: how many microns across a cell is. win: how far the view has gone in past the cells' surface
   for(int i=0;i<2;i++){ // the grain: on the skin it is only colour, pigment gathered in clouds. (Grain finer than a cell is of the surface, and makes way for what is inside.)
     float f=i==0?G.x:G.y,k=i==0?G.z:G.w,w=fade(f,px)*(f*um<42000.?1.:1.-win);
     if(w>0.){vec3 q=p*f+S,v=vn3(q+.45*sin(q.yzx*1.9))-.5;c*=1.+k*v.x*w;m2=v.y;if(id>.5)sl+=(v-n*dot(v,n))*(k*w);} // (bent out of line, or its grid would show)
@@ -1118,7 +1145,7 @@ void fineness(vec3 p,vec3 n,float px,float id,float cov,float fz,vec3 lm,inout v
       sl-=(u-n*dot(u,n))*(.5*wall*wc);                              // and lie in the creases between
     }
     if(win>0.){                                                     // and further in still, what is inside them
-      CID=k.y;vec3 u2,v2,h2;vec4 w3;float under=a*um>.035?cells(ci,x-nl*.3,false,u2,v2,h2,w3).x:1.;vec4 I;
+      CID=k.y;vec3 u2,v2,h2;vec4 w3;float under=a*um*QS>.035?cells(ci,x-nl*.3,false,u2,v2,h2,w3).x:1.;vec4 I;
       if(id<.5||id>1.5&&id<3.5)I=inside(q,nl,ul,vec2(kx,k.x),w2,hc,um,a*um,id,c0,M*lm,under);else I=dead(q,nl,ul,kx,hc,um,a*um,id,c0,M*lm,under);
       INS=I.a*wc;c=mix(c,I.rgb,INS);sl*=1.-INS;spe*=1.-INS; // (the view is focused under the surface by then: its slopes and its shine are out of the picture)
     }
@@ -1214,7 +1241,7 @@ void main(){
   }
   vec3 n=bump(p,g,id,px),lm=L;
 #ifdef FINE
-  mu=1.-smoothstep(2.9e-5,1e-4,px); // far enough in, the day's light gives way to the lamp of a microscope: the same on every part of the peach, lit side or dark
+  mu=1.-smoothstep(2.9e-5,1e-4,px*QS); // far enough in, the day's light gives way to the lamp of a microscope: the same on every part of the peach, lit side or dark
   if(mu>0.){vec3 tx=normalize(C[0]-g*dot(C[0],g)+1e-4*C[1]);lm=normalize(-.5*tx+.55*cross(g,tx)+.67*g);} // the lamp: up and to the left of the screen, wherever on the peach this is
   if(px<.0033){ // under the glass: never in the normal view, where a pixel is wider than this. (A pixel covers more of a surface seen from the side.)
     vec3 sl=vec3(0.);fineness(p,g,px/max(.25,-dot(g,rd)),id,cov,fz,lm,col,sl,spe);n=normalize(mix(normalize(n-sl),g,INS));
@@ -1236,7 +1263,7 @@ void main(){
 #ifdef FINE
   if(INS>0.){ // inside the cells the picture is the light that came up through them, as a camera on the microscope has it: dimmer toward the corners of the field, and with the grain of its sensor
     vec2 vv=(gl_FragCoord.xy-RC)/length(RC);float lum=dot(alb,vec3(.3,.5,.2));
-    col=mix(col,alb*(1.-.26*dot(vv,vv))+(h3(vec3(gl_FragCoord.xy,3.+fract(V.x*.37+V.y*.71+V.z*1e7)*97.+dot(C[0]+CF,vec3(311.,571.,913.)))).x-.5)*(.015+.05*sqrt(lum))*(1.+1.5*EMX),INS*mu); // (the grain is new in every picture taken, and an electron microscope's has more of it)
+    col=mix(col,alb*(1.-.26*dot(vv,vv))+(h3(vec3(gl_FragCoord.xy,3.+fract(V.x*.37+V.y*.71+V.z*1e7)*97.+dot(C[0]+CF,vec3(311.,571.,913.))+floor(TJ*30.)*.61)).x-.5)*(.015+.05*sqrt(lum))*(1.+1.5*EMX),INS*mu); // (the grain is new in every picture taken, and an electron microscope's has more of it)
   }
 #endif
   col=mix(col,mix(col,vec3(1.,.93,.84),.5)*(.4+.6*clamp(ndl*.5+.5,0.,1.)),halo);
@@ -1258,7 +1285,7 @@ function make(def) {
   gl.bindAttribLocation(p, 0, 'v'); gl.linkProgram(p); return p;
 }
 const build = () => pr = make(lite ? '#define LITE\n' : '');
-const where = p => Object.fromEntries(['V', 'C', 'B', 'U', 'Z', 'S', 'NB', 'ST', 'GONE', 'DEEP', 'ID', 'T0', 'S0', 'RC', 'P0', 'N0', 'G0', 'RD', 'CI', 'CF', 'PH', 'HI', 'HF', 'ID2', 'OP', 'D1', 'N1', 'G1', 'CI2', 'CF2', 'PH2', 'TA', 'KA', 'TB', 'KB', 'INW'].map(n => [n, gl.getUniformLocation(p, n)]));
+const where = p => Object.fromEntries(['V', 'C', 'B', 'U', 'Z', 'S', 'NB', 'ST', 'GONE', 'DEEP', 'ID', 'T0', 'S0', 'RC', 'P0', 'N0', 'G0', 'RD', 'CI', 'CF', 'PH', 'HI', 'HF', 'ID2', 'OP', 'D1', 'N1', 'G1', 'CI2', 'CF2', 'PH2', 'TA', 'KA', 'TB', 'KB', 'INW', 'TM', 'TJ', 'QS'].map(n => [n, gl.getUniformLocation(p, n)]));
 function noPeach() { // landscape + text still work
   gl = null; peach.hidden = seat.hidden = grip.hidden = spot.hidden = true; trivia.textContent = triviaText;
   const c = document.querySelector('.s p'); if (c) c.textContent = 'Scroll on.';
@@ -1522,6 +1549,17 @@ const pts = new Map();
 // allows (fine), and then left alone (sharp) until something changes. seen: what the last frame showed. stirred: when that last changed.
 // veiled: the fruit hides the whole landscape, which can rest too. shown: how much of the page's text shows.
 let seen = '', stirred = 0, fine = false, sharp = false, veiled = false, shown = 1;
+// But a living cell does not keep still (see inside() in the shader). Far enough in for what is in the cells to show, the picture is alive (live): it
+// is drawn again and again, at the time it then is, some thirty times a second, with the pixels that leaves time for. Not for a visitor who has asked
+// for less motion, and not while all there is to see is stone or cork, which are dead. painted: when it was last drawn. aimKey, aimed: what the middle
+// of the screen was last found to be looking at (see aim()), and for which view: found again only when the view changes.
+// It is shown at the pace it lives at, where a light microscope would show it. Further in, where the picture is an electron microscope's, what moves
+// at a micron a second would be across the screen and gone: there the film is slowed (pace), the more the further in. film: how far the film has run.
+// lag: how long the frames of a living picture have been taking to come, of late. Where that is too long for the pixels it was given (the reckoning
+// of what a frame costs is a rough one), it is given fewer (slow), and keeps to that.
+let live = false, painted = 0, aimKey = '', aimed = null, film = 0, lag = 33, slow = 1, slowed = 0;
+const pace = () => { const a = 98000 / ((seat.getBoundingClientRect().width || 1) * zoom); return a < .08 ? Math.pow(a / .08, .75) : 1; }; // (98000 over those: how many microns a pixel of the page shows, and half as much again)
+const quick = d => [d.id, d.two ? d.two.id : -1].some(i => i == 0 || i == 2 || i == 3); // skin, leaf or flesh
 const covers = () => { // whether the fruit hides everything behind it: its outline, even bitten into all the way round, reaches past every corner of the screen
   const s = seat.getBoundingClientRect(), h = s.width * zoom / 2, x = s.left + s.width / 2 - cx * h, y = s.top + s.height / 2 + (.072 + cy) * h; // (x, y): where the middle of the fruit shows
   return .55 * h > Math.hypot(Math.max(x, W - x), Math.max(y, H - y));
@@ -1531,9 +1569,11 @@ function frame(ms) {
   if (!pts.size) {
     if (vel) { const k = Math.exp(-dt * 2.5); yaw += vel * (1 - k) / 2.5; vel *= k; if (Math.abs(vel) < .2 / zoom) vel = 0; } // flung: it turns on, and slows
     const rest = zoom == 1 && zto == 1 && !still && !vel && ms - touched > 3000; // left alone a while, and not under the glass: it turns slowly by itself again, and rights itself
-    ramp += (rest - ramp) * (1 - Math.exp(-dt * 2)); idle += dt * .25 * ramp / zoom; if (rest) tilt *= Math.exp(-dt);
+    ramp += (rest - ramp) * (1 - Math.exp(-dt * (zto > 1 ? 8 : 2))); if (!rest && ramp < .002) ramp = 0; // (under the glass it stops quickly, and altogether: or the picture would never be at rest)
+    idle += dt * .25 * ramp / zoom; if (rest) tilt *= Math.exp(-dt);
     if (zto > 1 && zto < 1.06 && ms - touched > 250) zto = 1; // left all but back to normal, it goes the rest of the way
   }
+  if (gap > 0 && !still) film += Math.min(gap, 1) * pace(); // (a longer gap is the page having been away)
   if (zoom != zto) zoomAt(still || Math.abs(Math.log(zto / zoom)) < .002 ? zto : zoom * Math.pow(zto / zoom, 1 - Math.exp(-dt * 14)), zx, zy); // the wheel says how far; it goes there quickly, but not at a jump
   const big = zoom > 1, o = clamp(1 - (zoom - 1) / .35, 0, 1); // the text makes way as soon as the peach starts to grow
   if (o != shown) { shown = o; if (o < 1) document.documentElement.style.setProperty('--o', o); else document.documentElement.style.removeProperty('--o'); }
@@ -1551,29 +1591,35 @@ function frame(ms) {
     if (view != seen) { seen = view; stirred = ms; }
     const calm = big && !feast && ms - stirred > 200, turn = big != stage.classList.contains('zoomed');
     if (turn) { stage.classList.toggle('zoomed', big); out.hidden = !big; } // into its seat, or out of it to fill the screen
+    live = big && glassy == 2 && !still && 98000 / ((sr.width || 1) * zoom) < 1.6 && (!deep || !aimed || quick(aimed)); // (a pixel of the page is then less than a micron and a bit)
     if (big || turn) { fine = calm; fit(); const x = (zoom < 10 ? zoom.toFixed(1) : Math.round(zoom).toLocaleString('en')) + '×'; if (mag.textContent != x) mag.textContent = x; }
     if (!glassy && !lite && (big || kpc && timed >= 3)) { glass = make('#define FINE\n'); glassy = 1; } // the fine detail: begun here, and asked after every frame until it is built
     else if (glassy == 1 && (!kpc || gl.getProgramParameter(glass, kpc.COMPLETION_STATUS_KHR))) {
       if (gl.getProgramParameter(glass, gl.LINK_STATUS)) { locs[1] = where(glass); glassy = 2; sharp = false; } // (a picture at rest is drawn again, with it)
       else { console.warn(gl.getProgramInfoLog(glass)); glassy = -1; zto = Math.min(zto, zmax()); }
     }
-    if (!(calm && sharp)) {
+    if (!(calm && sharp) || live && ms - painted > 29) {
       const lens = +(big && glassy == 2), [sx, sy, kx, ky] = [Math.sin(A[0]), Math.sin(A[1]), Math.cos(A[0]), Math.cos(A[1])], Cm = [kx, 0, -sx, -sx * sy, ky, -kx * sy, sx * ky, sy, kx * ky];
       if (loc != locs[lens]) { gl.useProgram(lens ? glass : pr); loc = locs[lens]; } // zoomed in on, it is drawn with the fine detail, once there is any
       gl.uniformMatrix3fv(loc.C, false, Cm); // tipped, then turned: worked out here, where the arithmetic is finer than a GPU's
       gl.uniform4fv(loc.B, bitesArr); gl.uniform4fv(loc.U, jawArr); gl.uniform4fv(loc.Z, Z); gl.uniform3fv(loc.S, S);
       gl.uniform1i(loc.NB, nb); gl.uniform1f(loc.GONE, gone);
       let d = null; // further in than a float can follow: the middle of the screen, found here, and the shader works outwards from it
-      if (lens) gl.uniform2f(loc.RC, gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2); // the middle of the picture: where the script's figures are reckoned from, and the middle of the microscope's field
-      if (lens && zoom > zdeep()) { const v = look(); d = aim(Cm, (v.w / 2 - v.vx) * v.u, (v.h / 2 - v.vy) * v.u, nb, gone, st, 1.4 * v.u, sstep(1, 3, zoom / zdeep()));
-        if (d) { gl.uniform2f(loc.RC, v.w / 2, v.h / 2); gl.uniform1f(loc.ID, d.id); gl.uniform1f(loc.T0, d.t); gl.uniform1f(loc.S0, d.s0); gl.uniform3fv(loc.P0, d.P); gl.uniform3fv(loc.N0, d.n); gl.uniform3fv(loc.G0, d.g);
-          gl.uniform3fv(loc.RD, d.rd); gl.uniform3fv(loc.CI, d.CI); gl.uniform3fv(loc.CF, d.CF); gl.uniform3fv(loc.PH, d.PH); gl.uniform3fv(loc.HI, d.HI); gl.uniform3fv(loc.HF, d.HF); gl.uniform3fv(loc.TA, d.bend[0]); gl.uniform3fv(loc.KA, d.bend[1]); gl.uniform1f(loc.ID2, d.two ? d.two.id : -1); gl.uniform1f(loc.INW, d.two ? d.two.cheek : 0);
-          if (d.two) { gl.uniform1f(loc.OP, d.two.op); gl.uniform3fv(loc.D1, d.two.D); gl.uniform3fv(loc.N1, d.two.N); gl.uniform3fv(loc.G1, d.two.G); gl.uniform3fv(loc.TB, d.two.bend[0]); gl.uniform3fv(loc.KB, d.two.bend[1]); gl.uniform3fv(loc.CI2, d.two.CI); gl.uniform3fv(loc.CF2, d.two.CF); gl.uniform3fv(loc.PH2, d.two.PH); } } }
+      if (lens) { gl.uniform2f(loc.RC, gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2); // the middle of the picture: where the script's figures are reckoned from, and the middle of the microscope's field
+        gl.uniform1f(loc.TM, film % 4096); gl.uniform1f(loc.TJ, still ? 0 : ms / 1000 % 4096); gl.uniform1f(loc.QS, gl.drawingBufferWidth / (peach.getBoundingClientRect().width || 1)); }
+      if (lens && zoom > zdeep()) { const v = look(), key = seen + '|' + v.w + 'x' + v.h;
+        if (key != aimKey) { aimKey = key; d = aimed = aim(Cm, (v.w / 2 - v.vx) * v.u, (v.h / 2 - v.vy) * v.u, nb, gone, st, 1.4 * v.u, sstep(1, 3, zoom / zdeep()));
+          if (d) { gl.uniform2f(loc.RC, v.w / 2, v.h / 2); gl.uniform1f(loc.ID, d.id); gl.uniform1f(loc.T0, d.t); gl.uniform1f(loc.S0, d.s0); gl.uniform3fv(loc.P0, d.P); gl.uniform3fv(loc.N0, d.n); gl.uniform3fv(loc.G0, d.g);
+            gl.uniform3fv(loc.RD, d.rd); gl.uniform3fv(loc.CI, d.CI); gl.uniform3fv(loc.CF, d.CF); gl.uniform3fv(loc.PH, d.PH); gl.uniform3fv(loc.HI, d.HI); gl.uniform3fv(loc.HF, d.HF); gl.uniform3fv(loc.TA, d.bend[0]); gl.uniform3fv(loc.KA, d.bend[1]); gl.uniform1f(loc.ID2, d.two ? d.two.id : -1); gl.uniform1f(loc.INW, d.two ? d.two.cheek : 0);
+            if (d.two) { gl.uniform1f(loc.OP, d.two.op); gl.uniform3fv(loc.D1, d.two.D); gl.uniform3fv(loc.N1, d.two.N); gl.uniform3fv(loc.G1, d.two.G); gl.uniform3fv(loc.TB, d.two.bend[0]); gl.uniform3fv(loc.KB, d.two.bend[1]); gl.uniform3fv(loc.CI2, d.two.CI); gl.uniform3fv(loc.CF2, d.two.CF); gl.uniform3fv(loc.PH2, d.two.PH); } } }
+        d = aimed; } // (a picture that only time is changing is looking where it was)
+      else aimKey = '';
       deep = !!d; gl.uniform1f(loc.DEEP, +deep);
       if (stood && !st && !gone && !still && peach.animate) drop(); // a bite has just taken the stem's footing; with reduced motion it simply goes
       stood = st; gl.uniform1f(loc.ST, st);
+      if (live && calm && sharp && ms - painted < 250) { lag += (ms - painted - lag) * .1; if (lag > 50 && slow > .4 && ms - slowed > 1500) { slow *= .8; slowed = ms; lag = 33; } } // (not keeping up)
       const t0 = performance.now();
-      paint(); sharp = calm; veiled = big && !gone && !feast && covers();
+      paint(); painted = ms; sharp = calm; veiled = big && !gone && !feast && covers();
       if (timed < 3 && !feast && !big) { // three frames are timed, and the fastest counts (the very first also pays for driver warm-up)
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); const t1 = performance.now(); // this one waits for the GPU to finish the frame
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);                              // this one for nothing, so it shows what the asking costs
@@ -1607,9 +1653,9 @@ function fit() { // sizes the peach canvas, and says whether that changed it
   // A peach that would take this GPU more than 8 ms a frame is rendered with fewer pixels, enough to take 6, and stretched back to size by CSS. Zoomed in
   // on, when it is drawn over the whole screen, that can be a good many fewer (and then they come in steps, or the canvas would be made anew every frame);
   // but a picture that has stopped changing (fine) is drawn only the once, so it is given some fifteen times as long, and every pixel the screen has.
-  const r = peach.getBoundingClientRect(), big = zoom > 1, s = big ? seat.getBoundingClientRect().width : r.width, d = fine ? Math.min(devicePixelRatio || 1, 3) : dpr;
-  const [most, aim, least] = fine ? [150, 110, .4] : big ? [10, 8, .3] : [8, 6, .4];
-  const est = cost * 2 * Math.min(r.width * r.height, .5 * s * s * zoom * zoom) * d * d * (big ? DETAIL : 1); // cost was measured on the normal view, half of which is peach
+  const r = peach.getBoundingClientRect(), big = zoom > 1, s = big ? seat.getBoundingClientRect().width : r.width, d = fine ? Math.min(devicePixelRatio || 1, live ? 2 : 3) : dpr;
+  const [most, aim, least] = fine ? live ? [26, 20, .4] : [150, 110, .4] : big ? [10, 8, .3] : [8, 6, .4]; // (a picture that is alive, and so drawn thirty times a second, gets what a fiftieth of a second draws)
+  const est = cost * 2 * Math.min(r.width * r.height, .5 * s * s * zoom * zoom) * d * d * (big ? DETAIL : 1) / (fine && live ? slow * slow : 1); // cost was measured on the normal view, half of which is peach
   let q = est > most ? Math.max(least, Math.sqrt(aim / est)) : 1;
   if (big) q = Math.min(fine ? q : 2 ** (Math.floor(Math.log2(q) * 4) / 4), Math.sqrt(6e6 / (r.width * r.height * d * d || 1))); // and never more pixels than a large screen has
   const w = Math.round(r.width * d * q), h = Math.round(r.height * d * q), changed = peach.width != w || peach.height != h;
