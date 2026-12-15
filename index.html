@@ -971,8 +971,9 @@ vec4 inside(vec3 q,vec3 nl,vec3 ul,vec2 dw,vec4 w2,vec3 r,float um,float A,float
     float fl=float(L),zl=L==0?-1.4:L==1?-.05:L==2?.12:L==3?1.1:L==4?2.6:5.5;bool big=L==1||L>3||leafy&&L==0;                        // how far under the plane in focus the sheet lies; whether its bodies are plastids or the small ones
     if(lo<=0.)break;if(!big&&A>.25||em>=1.&&L>2)continue;                                                                           // (too small to show yet; or too far from the slice to be in it)
     float g=big?(leafy?4.2:fleshy?6.5:5.6):fleshy?3.2:2.2,few=big?(leafy?.05:fleshy?.5:.3):fleshy?.5:.2;                            // how far apart the sheet's lattice puts them, and how many of its places are empty
-    // the sheet's own motion: round the cell, if its bodies are plastids; if they are the small ones, on its way across it, faster and slower by turns
-    float hs=fract(fl*.618+r.y*3.),th=big?TM*(r.x<.5?-1.:1.)*(.06+.055*hs)*35./um:0.,wv=.05+.04*hs,sd=big?0.:(L==0?2.6:L==2?1.1:1.8)*(TM+osc(wv*TM+hs*7.)/(6.283*wv));
+    // the sheet's own motion: round the cell, if its bodies are plastids (those the plane in focus passes through all at one pace, so that in the slice none
+    // slides over another); if they are the small ones, on its way across it, faster and slower by turns
+    float hs=fract((big&&L<2?0.:fl*.618)+r.y*3.),th=big?TM*(r.x<.5?-1.:1.)*(.06+.055*hs)*35./um:0.,wv=.05+.04*hs,sd=big?0.:(L==0?2.6:L==2?1.1:1.8)*(TM+osc(wv*TM+hs*7.)/(6.283*wv));
     vec2 cr=vec2(cos(th),sin(th)),Ul=tn(U,cr)-normalize(fract(vec2(r.z*5.+fl*.382,r.z*9.+fl*.618))-.5+1e-3)*sd,u1l=tn(u1,cr),u2l=tn(u2,cr),shl=tn(sh,cr),vnl=tn(vn2,cr); // (the point, the ways to the walls, the lamp and the nucleus, as the sheet has them)
     vec2 p=Ul/g+r.xy*31.+fl*vec2(7.3,3.1),ip=floor(p-.5),fp=p-ip;
     for(int j=0;j<4;j++){
@@ -1554,7 +1555,9 @@ let seen = '', stirred = 0, fine = false, sharp = false, veiled = false, shown =
 // of the screen was last found to be looking at (see aim()), and for which view: found again only when the view changes.
 // It is shown at the pace it lives at, where a light microscope would show it. Further in, where the picture is an electron microscope's, what moves
 // at a micron a second would be across the screen and gone: there the film is slowed (pace), the more the further in. film: how far the film has run.
-let live = false, painted = 0, aimKey = '', aimed = null, film = 0;
+// lag: how long the frames of a living picture have been taking to come, of late. Where that is too long for the pixels it was given (the reckoning
+// of what a frame costs is a rough one), it is given fewer (slow), and keeps to that.
+let live = false, painted = 0, aimKey = '', aimed = null, film = 0, lag = 33, slow = 1, slowed = 0;
 const pace = () => { const a = 98000 / ((seat.getBoundingClientRect().width || 1) * zoom); return a < .08 ? Math.pow(a / .08, .75) : 1; }; // (98000 over those: how many microns a pixel of the page shows, and half as much again)
 const quick = d => [d.id, d.two ? d.two.id : -1].some(i => i == 0 || i == 2 || i == 3); // skin, leaf or flesh
 const covers = () => { // whether the fruit hides everything behind it: its outline, even bitten into all the way round, reaches past every corner of the screen
@@ -1614,6 +1617,7 @@ function frame(ms) {
       deep = !!d; gl.uniform1f(loc.DEEP, +deep);
       if (stood && !st && !gone && !still && peach.animate) drop(); // a bite has just taken the stem's footing; with reduced motion it simply goes
       stood = st; gl.uniform1f(loc.ST, st);
+      if (live && calm && sharp && ms - painted < 250) { lag += (ms - painted - lag) * .1; if (lag > 50 && slow > .4 && ms - slowed > 1500) { slow *= .8; slowed = ms; lag = 33; } } // (not keeping up)
       const t0 = performance.now();
       paint(); painted = ms; sharp = calm; veiled = big && !gone && !feast && covers();
       if (timed < 3 && !feast && !big) { // three frames are timed, and the fastest counts (the very first also pays for driver warm-up)
@@ -1651,7 +1655,7 @@ function fit() { // sizes the peach canvas, and says whether that changed it
   // but a picture that has stopped changing (fine) is drawn only the once, so it is given some fifteen times as long, and every pixel the screen has.
   const r = peach.getBoundingClientRect(), big = zoom > 1, s = big ? seat.getBoundingClientRect().width : r.width, d = fine ? Math.min(devicePixelRatio || 1, live ? 2 : 3) : dpr;
   const [most, aim, least] = fine ? live ? [26, 20, .4] : [150, 110, .4] : big ? [10, 8, .3] : [8, 6, .4]; // (a picture that is alive, and so drawn thirty times a second, gets what a fiftieth of a second draws)
-  const est = cost * 2 * Math.min(r.width * r.height, .5 * s * s * zoom * zoom) * d * d * (big ? DETAIL : 1); // cost was measured on the normal view, half of which is peach
+  const est = cost * 2 * Math.min(r.width * r.height, .5 * s * s * zoom * zoom) * d * d * (big ? DETAIL : 1) / (fine && live ? slow * slow : 1); // cost was measured on the normal view, half of which is peach
   let q = est > most ? Math.max(least, Math.sqrt(aim / est)) : 1;
   if (big) q = Math.min(fine ? q : 2 ** (Math.floor(Math.log2(q) * 4) / 4), Math.sqrt(6e6 / (r.width * r.height * d * d || 1))); // and never more pixels than a large screen has
   const w = Math.round(r.width * d * q), h = Math.round(r.height * d * q), changed = peach.width != w || peach.height != h;
